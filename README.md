@@ -1,5 +1,7 @@
 # dualCam: iOS Dual-Camera Capture
 
+NOTE: The offical iOS and Android versions of this app are on the way! Be on the look out for the testflight beta and eventually the offical link!
+
 Quick story: 
 I recently went to a graduation and everyone had the iPhone 17 and was enjoying the dual capture feature, I thought to myself "this doesnt need to be gatekept to just the 17" so i built my own version that runs on any device that supports iOS 18 and beyond using claude and my swift brainpower. #suckit apple
 
