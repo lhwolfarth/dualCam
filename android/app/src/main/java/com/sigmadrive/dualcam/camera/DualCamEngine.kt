@@ -459,16 +459,23 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
         val rA = rawA
         val rB = rawB
         composite = null; rawA = null; rawB = null
+        val submittedFrames = pipeline?.pauseEncoders() ?: 0
+        // Keep EGL input surfaces connected until MediaRecorder has written EOS
+        // and finalized its muxer. The synchronous stop also avoids a race
+        // with stopSession() tearing the render pipeline down.
+        val result = session?.stop()
+        val rawOkA = rA?.stop()?.success == true
+        val rawOkB = rB?.stop()?.success == true
         pipeline?.detachEncoders()
+        if (result?.success != true || session == null) {
+            _status.value = Status.Error(
+                "Recording could not be finalized: ${result?.error ?: "no session"}. " +
+                    "$submittedFrames video frames submitted."
+            )
+            return
+        }
 
         viewModelScope.launch {
-            val ok = session?.stop() ?: false
-            val rawOkA = rA?.stop() ?: false
-            val rawOkB = rB?.stop() ?: false
-            if (!ok || session == null) {
-                _status.value = Status.Error("Recording was too short to save.")
-                return@launch
-            }
             val rawFiles = buildList {
                 if (rawOkA && rA != null) add(rA.outputFile)
                 if (rawOkB && rB != null) add(rB.outputFile)

@@ -3,6 +3,7 @@ package com.sigmadrive.dualcam.capture
 import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.Log
 import android.view.Surface
 import com.sigmadrive.dualcam.model.RecordingCodec
 import java.io.File
@@ -20,6 +21,7 @@ class RecordingSession(
     codec: RecordingCodec,
     withAudio: Boolean,
 ) {
+    data class StopResult(val success: Boolean, val error: String? = null)
     private val recorder: MediaRecorder =
         if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
 
@@ -60,13 +62,14 @@ class RecordingSession(
         outputFile.delete()
     }
 
-    /** Returns false if nothing valid was written (e.g. stopped immediately). */
-    fun stop(): Boolean = try {
+    /** MediaRecorder writes encoder EOS and finalizes the MP4 during stop(). */
+    fun stop(): StopResult = try {
         recorder.stop()
-        true
-    } catch (_: RuntimeException) {
+        StopResult(true)
+    } catch (e: RuntimeException) {
+        Log.e("DualCamRecording", "MediaRecorder.stop failed: ${outputFile.name}", e)
         outputFile.delete()
-        false
+        StopResult(false, e.message ?: e.javaClass.simpleName)
     } finally {
         recorder.release()
     }

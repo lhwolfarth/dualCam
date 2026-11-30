@@ -12,7 +12,7 @@ android {
         applicationId = "com.sigmadrive.dualcam.enhanced"
         minSdk = 30          // Android 11 — first release with the guaranteed concurrent-camera API
         targetSdk = 35
-        versionCode = 4
+        versionCode = 5
         versionName = "1.0.1"
     }
 
@@ -53,4 +53,5 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

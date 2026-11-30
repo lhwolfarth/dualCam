@@ -14,6 +14,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Owns the GL thread. Both camera feeds arrive as SurfaceTexture frames, get
@@ -63,9 +64,9 @@ class RenderPipeline {
     private val stMatrixB = FloatArray(16)
     private var hasFrameA = false
     private var hasFrameB = false
-    private var lastTimestampNs = 0L
-    private var recordingStartNs = 0L
-    private var lastPresentationNs = -1L
+    private val presentationClock = RecorderPresentationClock()
+    private var encoderOutputEnabled = false
+    private var encoderFrameCount = 0
 
     private var bootstrapSurface: EGLSurface? = null
     private var displaySurface: EGLSurface? = null
@@ -138,11 +139,12 @@ class RenderPipeline {
     }
 
     fun attachEncoder(surface: Surface, width: Int, height: Int) = handler.post {
-        recordingStartNs = System.nanoTime()
-        lastPresentationNs = -1L
+        presentationClock.reset()
+        encoderFrameCount = 0
         encoderSurface = egl.createWindowSurface(surface)
         encoderWidth = width
         encoderHeight = height
+        encoderOutputEnabled = true
     }
 
     fun attachRawEncoders(
@@ -153,22 +155,34 @@ class RenderPipeline {
         rawEncoderB = RawEncoder(egl.createWindowSurface(surfaceB), widthB, heightB)
     }
 
+    /** Stop submitting frames while keeping the input surfaces alive for recorder EOS. */
+    fun pauseEncoders(): Int {
+        val frames = AtomicInteger()
+        val done = CountDownLatch(1)
+        handler.post {
+            encoderOutputEnabled = false
+            frames.set(encoderFrameCount)
+            done.countDown()
+        }
+        return if (done.await(5, TimeUnit.SECONDS)) frames.get() else -1
+    }
+
     fun detachEncoders() {
         val done = CountDownLatch(1)
         handler.post {
             try {
+                encoderOutputEnabled = false
                 encoderSurface?.let { egl.releaseSurface(it) }
                 encoderSurface = null
                 rawEncoderA?.let { egl.releaseSurface(it.eglSurface) }
                 rawEncoderB?.let { egl.releaseSurface(it.eglSurface) }
                 rawEncoderA = null
                 rawEncoderB = null
-                recordingStartNs = 0L
             } finally {
                 done.countDown()
             }
         }
-        done.await(2, TimeUnit.SECONDS)
+        done.await(5, TimeUnit.SECONDS)
     }
 
     /** Captures the next composited frame as a Bitmap (delivered on main thread). */
@@ -209,6 +223,7 @@ class RenderPipeline {
     }
 
     private fun detachEncodersLocked() {
+        encoderOutputEnabled = false
         encoderSurface?.let { egl.releaseSurface(it) }
         encoderSurface = null
         rawEncoderA?.let { egl.releaseSurface(it.eglSurface) }
@@ -239,19 +254,13 @@ class RenderPipeline {
         // Drive output at the rate of whichever camera is currently full-screen.
         val backgroundIsA = !style.swapped
         if (isA == backgroundIsA) {
-            // Camera timestamps may use a different clock epoch from audio.
-            lastTimestampNs = System.nanoTime()
             renderAll()
         }
     }
 
     private fun renderAll() {
         if (!hasFrameA || feedA == null || feedB == null) return
-        val presentationNs = if (recordingStartNs != 0L) {
-            maxOf(0L, lastTimestampNs - recordingStartNs, lastPresentationNs + 1L).also {
-                lastPresentationNs = it
-            }
-        } else 0L
+        val presentationNs = if (encoderOutputEnabled) presentationClock.next() else 0L
 
         displaySurface?.let { surf ->
             egl.makeCurrent(surf)
@@ -260,15 +269,17 @@ class RenderPipeline {
             tickFps()
         }
 
-        encoderSurface?.let { surf ->
+        encoderSurface?.takeIf { encoderOutputEnabled }?.let { surf ->
             egl.makeCurrent(surf)
             drawScene(encoderWidth, encoderHeight)
             egl.setPresentationTime(surf, presentationNs)
-            egl.swapBuffers(surf)
+            if (egl.swapBuffers(surf)) encoderFrameCount++
         }
 
-        rawEncoderA?.let { drawRaw(it, isA = true, presentationNs = presentationNs) }
-        rawEncoderB?.let { drawRaw(it, isA = false, presentationNs = presentationNs) }
+        if (encoderOutputEnabled) {
+            rawEncoderA?.let { drawRaw(it, isA = true, presentationNs = presentationNs) }
+            rawEncoderB?.let { drawRaw(it, isA = false, presentationNs = presentationNs) }
+        }
 
         photoRequest?.let { callback ->
             photoRequest = null

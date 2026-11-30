@@ -343,7 +343,7 @@ private fun AboutSection() {
             Column {
                 Text("DualCam Enhanced", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Version 1.0.1 (4) · based on dualCam by Phushsia",
+                    "Version 1.0.1 (5) · based on dualCam by Phushsia",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

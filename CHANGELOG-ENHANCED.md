@@ -1,5 +1,12 @@
 # DualCam Enhanced 1.0.1
 
+## Build 5
+
+- Fixes recording failure at any duration: the EGL input to MediaRecorder now uses absolute monotonic timestamps. Android's surface encoder rejects relative timestamps that precede its recording start, then subtracts its own start time before muxing accepted frames.
+- Stops submitting frames before finalization, keeps the EGL input surfaces connected until MediaRecorder writes EOS and finishes the MP4, and reports the real stop error with the number of frames submitted.
+- Adds regression tests for the MediaRecorder timestamp clock domain and monotonically increasing presentation times.
+- Raises versionCode to 5 so this APK upgrades build 4 with the same signing key.
+
 ## Build 4
 
 - Reverses the relative landscape texture turn to correct upside-down camera images on the Galaxy S20 FE.
