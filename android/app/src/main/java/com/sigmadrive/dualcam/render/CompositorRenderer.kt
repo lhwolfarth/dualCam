@@ -170,13 +170,12 @@ class CompositorRenderer {
 
         if (mirror) m = mul(affine(-1f, 0f, 1f, 0f, 1f, 0f), m)
 
-        // Aspect-fill crop in upright-source space. Camera2 buffers from these
-        // sensors arrive landscape (e.g. 1920x1080) but the canvas is portrait,
-        // and SurfaceTexture's transform matrix already accounts for the
-        // sensor rotation — so the crop should always treat the buffer as
-        // portrait (dimensions swapped), independent of [rotationDegrees].
-        val upW = srcHeight.toFloat()
-        val upH = srcWidth.toFloat()
+        // The SurfaceTexture matrix gives a portrait-oriented image at zero
+        // additional rotation. Camera buffers themselves are landscape. A
+        // quarter-turn for a landscape canvas swaps the upright aspect again.
+        val quarterTurn = rotationDegrees % 180 != 0
+        val upW = (if (quarterTurn) srcWidth else srcHeight).toFloat()
+        val upH = (if (quarterTurn) srcHeight else srcWidth).toFloat()
         val scale = maxOf(contentRect.width() / upW, contentRect.height() / upH)
         val kx = contentRect.width() / scale / upW
         val ky = contentRect.height() / scale / upH

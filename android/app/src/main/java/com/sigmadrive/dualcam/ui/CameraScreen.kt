@@ -100,8 +100,13 @@ fun CameraScreen(
     val currentPair by settings.cameraPair.flow.collectAsState()
     val hapticsEnabled by settings.hapticFeedback.flow.collectAsState()
     val showPreviewModal by settings.showCapturePreview.flow.collectAsState()
+    val photoOrientation by settings.photoOrientation.flow.collectAsState()
+    val videoOrientation by settings.recordingOrientation.flow.collectAsState()
 
     var captureMode by remember { mutableStateOf(CaptureMode.PHOTO) }
+    LaunchedEffect(captureMode) {
+        engine.setVideoMode(captureMode == CaptureMode.VIDEO)
+    }
     var quickPanelVisible by remember { mutableStateOf(false) }
     var countdown by remember { mutableStateOf<Int?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
@@ -114,7 +119,8 @@ fun CameraScreen(
 
     fun pipRect(): Rect {
         val w = pipW * previewSize.width
-        val h = if (pipShape == PipShape.CIRCLE) w else w * 4f / 3f
+        val h = if (pipShape == PipShape.CIRCLE) w else w *
+            if (previewSize.width > previewSize.height) 3f / 4f else 4f / 3f
         val cx = pipCx * previewSize.width
         val cy = pipCy * previewSize.height
         return Rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
@@ -180,7 +186,8 @@ fun CameraScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .aspectRatio(9f / 16f)
+                .aspectRatio(if (androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+                    android.content.res.Configuration.ORIENTATION_LANDSCAPE) 16f / 9f else 9f / 16f)
                 .onSizeChanged { previewSize = it }
         ) {
             AndroidView(
@@ -235,7 +242,8 @@ fun CameraScreen(
                                         val newW = (settings.pipWidth.value * zoomChange)
                                             .coerceIn(0.18f, 0.55f)
                                         settings.pipWidth.value = newW
-                                        val aspect = if (pipShape == PipShape.CIRCLE) 1f else 4f / 3f
+                                        val aspect = if (pipShape == PipShape.CIRCLE) 1f else
+                                            if (size.width > size.height) 3f / 4f else 4f / 3f
                                         val h = newW * aspect * size.width / size.height.toFloat()
                                         settings.pipCenterX.value =
                                             (settings.pipCenterX.value + pan.x / size.width)
@@ -307,6 +315,55 @@ fun CameraScreen(
                 GlassIconButton(Icons.Rounded.Tune, "Quick settings") {
                     tick(); quickPanelVisible = !quickPanelVisible
                 }
+            }
+        }
+
+        // Keep the orientation choice on the live camera screen. Photo and
+        // video retain independent selections; recording locks the choice.
+        val activeOrientation = if (captureMode == CaptureMode.PHOTO)
+            photoOrientation else videoOrientation
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 66.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (captureMode == CaptureMode.PHOTO) "FOTO" else "VÍDEO",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.8f),
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            RecordingOrientation.entries.forEach { option ->
+                val selected = option == activeOrientation
+                val label = when (option) {
+                    RecordingOrientation.PORTRAIT -> "Retrato"
+                    RecordingOrientation.LANDSCAPE -> "Paisagem"
+                    RecordingOrientation.AUTO -> "Auto"
+                }
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) Color.Black else Color.White.copy(alpha =
+                        if (isRecording) 0.45f else 0.9f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        .clickable(enabled = !isRecording) {
+                            tick()
+                            if (captureMode == CaptureMode.PHOTO) settings.photoOrientation.value = option
+                            else settings.recordingOrientation.value = option
+                            engine.updateOrientation()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                )
             }
         }
 

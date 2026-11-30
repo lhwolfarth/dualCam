@@ -3,6 +3,7 @@ package com.sigmadrive.dualcam.camera
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -52,6 +53,8 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
     val availablePairs: StateFlow<List<CameraPair>> = _availablePairs
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording
+    private val _videoMode = MutableStateFlow(false)
+    val videoMode: StateFlow<Boolean> = _videoMode
     private val _recordingSeconds = MutableStateFlow(0)
     val recordingSeconds: StateFlow<Int> = _recordingSeconds
     private val _zoom = MutableStateFlow(1f)
@@ -81,6 +84,53 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
     private var focusRequest: AudioFocusRequest? = null
     private val shutterSound = MediaActionSound()
     private var sessionActive = false
+    private var currentFeedA: RenderPipeline.FeedInfo? = null
+    private var currentFeedB: RenderPipeline.FeedInfo? = null
+    private var displayRotation = Surface.ROTATION_0
+
+    fun setVideoMode(video: Boolean) {
+        if (_isRecording.value) return
+        _videoMode.value = video
+        updateOrientation()
+    }
+
+    fun setDisplayRotation(rotation: Int) {
+        displayRotation = rotation
+        updateOrientation()
+    }
+
+    private fun selectedOrientation(): RecordingOrientation =
+        if (_videoMode.value) settings.recordingOrientation.value else settings.photoOrientation.value
+
+    private fun landscape(): Boolean = when (selectedOrientation()) {
+        RecordingOrientation.PORTRAIT -> false
+        RecordingOrientation.LANDSCAPE -> true
+        RecordingOrientation.AUTO -> getApplication<Application>().resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    }
+
+    private fun canvasDimensions(): Pair<Int, Int> {
+        val q = settings.videoQuality.value
+        return if (landscape()) q.height to q.width else q.width to q.height
+    }
+
+    private fun orientedFeed(feed: RenderPipeline.FeedInfo): RenderPipeline.FeedInfo {
+        // SurfaceTexture already presents both sensors upright in portrait.
+        // Apply only the relative canvas/display turn; sensor orientation must
+        // not be applied a second time. Texture coordinates use the inverse
+        // display turn, otherwise landscape appears upside down.
+        val turn = if (!landscape()) 0 else
+            if (displayRotation == Surface.ROTATION_270) 90 else 270
+        return feed.copy(rotationDegrees = turn)
+    }
+
+    fun updateOrientation() {
+        if (_isRecording.value) return
+        val (w, h) = canvasDimensions()
+        pipeline?.setCanvasSize(w, h)
+        val a = currentFeedA ?: return
+        val b = currentFeedB ?: return
+        pipeline?.setFeeds(orientedFeed(a), orientedFeed(b))
+    }
 
     init {
         controller.onError = { msg -> _status.value = Status.Error(msg) }
@@ -141,11 +191,9 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
             val bgSize = controller.pickStreamSize(bgInfo, targetEdge)
             val pipSize = controller.pickStreamSize(pipInfo, targetEdge)
 
-            pipeline?.setCanvasSize(quality.width, quality.height)
-            pipeline?.setFeeds(
-                RenderPipeline.FeedInfo(bgSize.width, bgSize.height, bgInfo.sensorOrientation, bgInfo.isFront),
-                RenderPipeline.FeedInfo(pipSize.width, pipSize.height, pipInfo.sensorOrientation, pipInfo.isFront),
-            )
+            currentFeedA = RenderPipeline.FeedInfo(bgSize.width, bgSize.height, bgInfo.sensorOrientation, bgInfo.isFront)
+            currentFeedB = RenderPipeline.FeedInfo(pipSize.width, pipSize.height, pipInfo.sensorOrientation, pipInfo.isFront)
+            updateOrientation()
             _debugInfo.value = "BG ${bgSize.width}x${bgSize.height} rot${bgInfo.sensorOrientation}" +
                 (if (bgInfo.isFront) " front" else " back") +
                 " | PiP ${pipSize.width}x${pipSize.height} rot${pipInfo.sensorOrientation}" +
@@ -337,34 +385,39 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
     fun startRecording() {
         if (_isRecording.value || pipeline == null) return
         val ctx = getApplication<Application>()
-        val quality = settings.videoQuality.value
+        val (recordWidth, recordHeight) = canvasDimensions()
+        pipeline?.setCanvasSize(recordWidth, recordHeight)
         val codec = settings.recordingCodec.value
         try {
             val session = RecordingSession(
                 ctx, saver.tempFile("dualCam", "mp4"),
-                quality.width.even(), quality.height.even(), codec, withAudio = true,
+                recordWidth.even(), recordHeight.even(), codec, withAudio = true,
             )
             composite = session
-            pipeline?.attachEncoder(session.surface, session.width, session.height)
 
             if (settings.autoSaveRawFeeds.value) {
                 // Raw feeds at the composite canvas size, one per camera
                 val a = RecordingSession(
                     ctx, saver.tempFile("dualCam_main", "mp4"),
-                    quality.width.even(), quality.height.even(), codec, withAudio = false,
+                    recordWidth.even(), recordHeight.even(), codec, withAudio = false,
                 )
                 val b = RecordingSession(
                     ctx, saver.tempFile("dualCam_pip", "mp4"),
-                    quality.width.even(), quality.height.even(), codec, withAudio = false,
+                    recordWidth.even(), recordHeight.even(), codec, withAudio = false,
                 )
                 rawA = a; rawB = b
-                pipeline?.attachRawEncoders(a.surface, a.width, a.height, b.surface, b.width, b.height)
                 a.start(); b.start()
             }
             session.start()
+            pipeline?.attachEncoder(session.surface, session.width, session.height)
+            if (rawA != null && rawB != null) {
+                pipeline?.attachRawEncoders(rawA!!.surface, rawA!!.width, rawA!!.height,
+                    rawB!!.surface, rawB!!.width, rawB!!.height)
+            }
         } catch (e: Exception) {
-            composite = null; rawA = null; rawB = null
             pipeline?.detachEncoders()
+            composite?.abort(); rawA?.abort(); rawB?.abort()
+            composite = null; rawA = null; rawB = null
             _status.value = Status.Error("Recording failed to start: ${e.message}")
             return
         }
@@ -409,7 +462,6 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
         pipeline?.detachEncoders()
 
         viewModelScope.launch {
-            delay(150) // let in-flight frames drain before stopping the encoder
             val ok = session?.stop() ?: false
             val rawOkA = rA?.stop() ?: false
             val rawOkB = rB?.stop() ?: false

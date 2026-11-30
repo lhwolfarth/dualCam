@@ -2,8 +2,11 @@ package com.sigmadrive.dualcam
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.Surface as AndroidSurface
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -32,12 +35,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.sigmadrive.dualcam.camera.DualCamEngine
+import com.sigmadrive.dualcam.model.RecordingOrientation
 import com.sigmadrive.dualcam.ui.CameraScreen
 import com.sigmadrive.dualcam.ui.GalleryScreen
 import com.sigmadrive.dualcam.ui.SettingsScreen
 import com.sigmadrive.dualcam.ui.WelcomeScreen
 import com.sigmadrive.dualcam.ui.theme.DualCamTheme
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 enum class Screen { CAMERA, SETTINGS, GALLERY }
@@ -50,6 +55,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        engine.setDisplayRotation(display?.rotation ?: AndroidSurface.ROTATION_0)
 
         lifecycleScope.launch {
             engine.settings.screenAlwaysOn.flow.collect { keepOn ->
@@ -58,11 +64,39 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        lifecycleScope.launch {
+            combine(
+                engine.settings.photoOrientation.flow,
+                engine.settings.recordingOrientation.flow,
+                engine.videoMode,
+                engine.isRecording,
+            ) { photo, video, videoMode, recording ->
+                (if (videoMode) video else photo) to recording
+            }.collect { (mode, recording) ->
+                val orientation = when (mode) {
+                    RecordingOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    RecordingOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    RecordingOrientation.AUTO -> if (recording) {
+                        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                requestedOrientation = orientation
+                if (!recording) engine.updateOrientation()
+            }
+        }
+
         setContent {
             DualCamTheme {
                 AppRoot(engine, shutterEvents)
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        engine.setDisplayRotation(display?.rotation ?: AndroidSurface.ROTATION_0)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

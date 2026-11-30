@@ -36,16 +36,29 @@ class RecordingSession(
         recorder.setVideoEncoder(
             if (codec.isHevc) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264
         )
+        if (!codec.isHevc) {
+            recorder.setVideoEncodingProfileLevel(
+                android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileMain,
+                if (width * height > 1920 * 1080)
+                    android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel51
+                else android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel4
+            )
+        }
         if (withAudio) {
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             recorder.setAudioEncodingBitRate(128_000)
-            recorder.setAudioSamplingRate(44_100)
+            recorder.setAudioSamplingRate(48_000)
         }
         recorder.prepare()
         surface = recorder.surface
     }
 
     fun start() = recorder.start()
+
+    fun abort() {
+        recorder.release()
+        outputFile.delete()
+    }
 
     /** Returns false if nothing valid was written (e.g. stopped immediately). */
     fun stop(): Boolean = try {

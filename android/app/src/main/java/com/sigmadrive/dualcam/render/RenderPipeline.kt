@@ -12,6 +12,8 @@ import android.view.Surface
 import com.sigmadrive.dualcam.model.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Owns the GL thread. Both camera feeds arrive as SurfaceTexture frames, get
@@ -62,6 +64,8 @@ class RenderPipeline {
     private var hasFrameA = false
     private var hasFrameB = false
     private var lastTimestampNs = 0L
+    private var recordingStartNs = 0L
+    private var lastPresentationNs = -1L
 
     private var bootstrapSurface: EGLSurface? = null
     private var displaySurface: EGLSurface? = null
@@ -134,6 +138,8 @@ class RenderPipeline {
     }
 
     fun attachEncoder(surface: Surface, width: Int, height: Int) = handler.post {
+        recordingStartNs = System.nanoTime()
+        lastPresentationNs = -1L
         encoderSurface = egl.createWindowSurface(surface)
         encoderWidth = width
         encoderHeight = height
@@ -147,13 +153,22 @@ class RenderPipeline {
         rawEncoderB = RawEncoder(egl.createWindowSurface(surfaceB), widthB, heightB)
     }
 
-    fun detachEncoders() = handler.post {
-        encoderSurface?.let { egl.releaseSurface(it) }
-        encoderSurface = null
-        rawEncoderA?.let { egl.releaseSurface(it.eglSurface) }
-        rawEncoderB?.let { egl.releaseSurface(it.eglSurface) }
-        rawEncoderA = null
-        rawEncoderB = null
+    fun detachEncoders() {
+        val done = CountDownLatch(1)
+        handler.post {
+            try {
+                encoderSurface?.let { egl.releaseSurface(it) }
+                encoderSurface = null
+                rawEncoderA?.let { egl.releaseSurface(it.eglSurface) }
+                rawEncoderB?.let { egl.releaseSurface(it.eglSurface) }
+                rawEncoderA = null
+                rawEncoderB = null
+                recordingStartNs = 0L
+            } finally {
+                done.countDown()
+            }
+        }
+        done.await(2, TimeUnit.SECONDS)
     }
 
     /** Captures the next composited frame as a Bitmap (delivered on main thread). */
@@ -224,13 +239,19 @@ class RenderPipeline {
         // Drive output at the rate of whichever camera is currently full-screen.
         val backgroundIsA = !style.swapped
         if (isA == backgroundIsA) {
-            lastTimestampNs = st.timestamp
+            // Camera timestamps may use a different clock epoch from audio.
+            lastTimestampNs = System.nanoTime()
             renderAll()
         }
     }
 
     private fun renderAll() {
         if (!hasFrameA || feedA == null || feedB == null) return
+        val presentationNs = if (recordingStartNs != 0L) {
+            maxOf(0L, lastTimestampNs - recordingStartNs, lastPresentationNs + 1L).also {
+                lastPresentationNs = it
+            }
+        } else 0L
 
         displaySurface?.let { surf ->
             egl.makeCurrent(surf)
@@ -242,12 +263,12 @@ class RenderPipeline {
         encoderSurface?.let { surf ->
             egl.makeCurrent(surf)
             drawScene(encoderWidth, encoderHeight)
-            egl.setPresentationTime(surf, lastTimestampNs)
+            egl.setPresentationTime(surf, presentationNs)
             egl.swapBuffers(surf)
         }
 
-        rawEncoderA?.let { drawRaw(it, isA = true) }
-        rawEncoderB?.let { drawRaw(it, isA = false) }
+        rawEncoderA?.let { drawRaw(it, isA = true, presentationNs = presentationNs) }
+        rawEncoderB?.let { drawRaw(it, isA = false, presentationNs = presentationNs) }
 
         photoRequest?.let { callback ->
             photoRequest = null
@@ -303,15 +324,10 @@ class RenderPipeline {
         }
     }
 
-    /**
-     * SurfaceTexture's transform matrix already corrects for sensor rotation,
-     * so the manual rotation defaults to identity (0). [feed.rotationDegrees]
-     * is informational only; per-camera debug offsets remain available for
-     * devices that need a different correction.
-     */
     private fun effRotation(isA: Boolean, s: Style): Int {
         val offset = if (isA) s.debugRotationOffsetA else s.debugRotationOffsetB
-        return ((offset % 360) + 360) % 360
+        val sensor = (if (isA) feedA else feedB)?.rotationDegrees ?: 0
+        return ((sensor + offset) % 360 + 360) % 360
     }
 
     private fun effMirror(isA: Boolean, mirror: Boolean, s: Style): Boolean {
@@ -319,7 +335,7 @@ class RenderPipeline {
         return mirror xor extra
     }
 
-    private fun drawRaw(enc: RawEncoder, isA: Boolean) {
+    private fun drawRaw(enc: RawEncoder, isA: Boolean, presentationNs: Long) {
         val feed = (if (isA) feedA else feedB) ?: return
         if (!isA && !hasFrameB) return
         val s = style
@@ -334,7 +350,7 @@ class RenderPipeline {
             dstRect = RectF(0f, 0f, enc.width.toFloat(), enc.height.toFloat()),
             canvasWidth = enc.width, canvasHeight = enc.height,
         )
-        egl.setPresentationTime(enc.eglSurface, lastTimestampNs)
+        egl.setPresentationTime(enc.eglSurface, presentationNs)
         egl.swapBuffers(enc.eglSurface)
     }
 
@@ -364,7 +380,8 @@ class RenderPipeline {
                 )
                 if (pipReady) {
                     val pw = s.pip.width * w
-                    val ph = if (s.pipShape == PipShape.CIRCLE) pw else pw * 4f / 3f
+                    val ph = if (s.pipShape == PipShape.CIRCLE) pw
+                        else pw * if (w > h) 3f / 4f else 4f / 3f
                     val cx = s.pip.cx * w
                     val cy = s.pip.cy * h
                     val rect = RectF(cx - pw / 2, cy - ph / 2, cx + pw / 2, cy + ph / 2)

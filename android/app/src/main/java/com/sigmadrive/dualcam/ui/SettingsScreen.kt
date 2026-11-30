@@ -116,6 +116,8 @@ private fun CameraSection(settings: AppSettings, engine: DualCamEngine) {
     val frameStyle by settings.pipFrameStyle.flow.collectAsState()
     val frameColor by settings.pipFrameColor.flow.collectAsState()
     val quality by settings.videoQuality.flow.collectAsState()
+    val photoOrientation by settings.photoOrientation.flow.collectAsState()
+    val videoOrientation by settings.recordingOrientation.flow.collectAsState()
     val split by settings.spotlightSplit.flow.collectAsState()
     val gap by settings.spotlightGap.flow.collectAsState()
 
@@ -176,6 +178,16 @@ private fun CameraSection(settings: AppSettings, engine: DualCamEngine) {
         ) {
             settings.videoQuality.value = it
             engine.reconfigureQuality()
+        }
+        SubLabel("Photo Orientation")
+        SegmentedEnum(RecordingOrientation.entries, photoOrientation, { it.label }) {
+            settings.photoOrientation.value = it
+            engine.updateOrientation()
+        }
+        SubLabel("Video Orientation")
+        SegmentedEnum(RecordingOrientation.entries, videoOrientation, { it.label }) {
+            settings.recordingOrientation.value = it
+            engine.updateOrientation()
         }
         if (quality == VideoQuality.HIGH) {
             Text(
@@ -329,9 +341,9 @@ private fun AboutSection() {
             modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
         ) {
             Column {
-                Text("dualCam for Android", style = MaterialTheme.typography.bodyLarge)
+                Text("DualCam Enhanced", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Version 1.0 (1) · by Phushsia",
+                    "Version 1.0.1 (4) · based on dualCam by Phushsia",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

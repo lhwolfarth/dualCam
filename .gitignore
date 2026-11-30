@@ -34,3 +34,6 @@ xcuserdata/
 *~
 *.swp
 *.swo
+android/.kotlin/
+**/__pycache__/
+artifacts/

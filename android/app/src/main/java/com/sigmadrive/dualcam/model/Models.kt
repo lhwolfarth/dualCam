@@ -49,6 +49,10 @@ enum class VideoQuality(val label: String, val width: Int, val height: Int) {
     LOW("Low (720p)", 720, 1280),
 }
 
+enum class RecordingOrientation(val label: String) {
+    PORTRAIT("Portrait"), LANDSCAPE("Landscape"), AUTO("Auto")
+}
+
 enum class SpotlightSplit(val label: String, val mainFraction: Float) {
     HALF("50/50", 0.50f),
     SLIGHT("60/40", 0.60f),
@@ -64,9 +68,9 @@ enum class SpotlightGap(val label: String, val dp: Float) {
 
 enum class RecordingCodec(val label: String, val note: String, val bitrate1080p: Int) {
     H264(
-        "Standard — H.264 · 4 Mbps",
+        "Compatible — H.264 · 12 Mbps",
         "No battery optimization. Maximum device compatibility.",
-        4_000_000
+        12_000_000
     ),
     HEVC_SAFE(
         "Efficient — HEVC · 4 Mbps",

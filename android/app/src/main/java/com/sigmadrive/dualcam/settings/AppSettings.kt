@@ -113,7 +113,9 @@ class AppSettings(context: Context) {
     // Onboarding
     val hasSeenWelcome = bool("hasSeenWelcome", false)
 
-    val recordingCodec = enum("recordingCodec", RecordingCodec.HEVC_SAFE)
+    val recordingCodec = enum("recordingCodec", RecordingCodec.H264)
+    val recordingOrientation = enum("recordingOrientation", RecordingOrientation.PORTRAIT)
+    val photoOrientation = enum("photoOrientation", RecordingOrientation.PORTRAIT)
 
     fun pipTransform() = PipTransform(pipCenterX.value, pipCenterY.value, pipWidth.value)
 

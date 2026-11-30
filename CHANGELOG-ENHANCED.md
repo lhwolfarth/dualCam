@@ -1,0 +1,24 @@
+# DualCam Enhanced 1.0.1
+
+## Build 4
+
+- Reverses the relative landscape texture turn to correct upside-down camera images on the Galaxy S20 FE.
+- Adds a Retrato / Paisagem / Auto selector directly over the live preview for the active photo or video mode. Choices remain independent and cannot change during recording.
+- Raises versionCode to 4 for an in-place update of build 3 with the preserved signing key.
+
+## Build 3
+
+- Corrects the sideways, stretched camera preview caused by applying sensor rotation twice and calculating the upright crop with reversed dimensions.
+- Provides independent Photo Orientation and Video Orientation settings, each with Portrait, Landscape and Auto choices.
+- Raises versionCode to 3 so the APK upgrades an installed build 2 using the same signing key.
+
+## Build 2
+
+- Uses a recording-relative monotonic EGL presentation clock instead of camera sensor timestamps, with increasing presentation times shared by composite and raw video outputs.
+- Starts `MediaRecorder` before attaching encoder surfaces and detaches them synchronously before stopping the recorder.
+- Defaults to MP4/H.264 Main, 1080p at 30 fps and 12 Mbps, with AAC at 48 kHz and 128 kbps. HEVC choices remain available.
+- Adds Portrait, Landscape and Auto recording orientation. Landscape uses physical 1920 × 1080 encoder dimensions; the UI is locked during recording, and camera crops and PiP dimensions follow the canvas orientation.
+- Changes the application label and ID, and raises the version to 1.0.1, allowing installation beside the original.
+- Adds a reproducible ARM64 build script and FFprobe/FFmpeg recording validator.
+
+The original MIT license and attribution remain in `LICENSE` and the source tree. Physical-device recording and Samsung Editor import still require validation on the Galaxy S20 FE.
