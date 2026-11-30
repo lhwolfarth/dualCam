@@ -67,7 +67,7 @@ fun CameraScreen(
     engine: DualCamEngine,
     shutterEvents: MutableSharedFlow<Unit>,
     onOpenSettings: () -> Unit,
-    onOpenGallery: () -> Unit,
+    onRefreshOrientation: () -> Unit,
 ) {
     val context = LocalContext.current
     val settings = engine.settings
@@ -82,8 +82,6 @@ fun CameraScreen(
     val maxZoom by engine.maxZoomFlow.collectAsState()
     val fpsValue by engine.fps.collectAsState()
     val availablePairs by engine.availablePairs.collectAsState()
-    val lastCapture by engine.lastCapture.collectAsState()
-    val mediaItems by engine.mediaItems.collectAsState()
 
     val layoutMode by settings.layoutMode.flow.collectAsState()
     val pipShape by settings.pipShape.flow.collectAsState()
@@ -99,19 +97,11 @@ fun CameraScreen(
     val delayedCaptureCountdown by engine.delayedCaptureCountdown.collectAsState()
     val currentPair by settings.cameraPair.flow.collectAsState()
     val hapticsEnabled by settings.hapticFeedback.flow.collectAsState()
-    val showPreviewModal by settings.showCapturePreview.flow.collectAsState()
-    val photoOrientation by settings.photoOrientation.flow.collectAsState()
-    val videoOrientation by settings.recordingOrientation.flow.collectAsState()
-
     var captureMode by remember { mutableStateOf(CaptureMode.PHOTO) }
-    LaunchedEffect(captureMode) {
-        engine.setVideoMode(captureMode == CaptureMode.VIDEO)
-    }
     var quickPanelVisible by remember { mutableStateOf(false) }
     var countdown by remember { mutableStateOf<Int?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
-    var previewItem by remember { mutableStateOf<MediaItem?>(null) }
 
     fun tick() {
         if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -163,6 +153,7 @@ fun CameraScreen(
                     ) {
                         scope.launch { snackbar.showSnackbar("Storage is low — long recordings may fail.") }
                     }
+                    onRefreshOrientation()
                     engine.startRecording()
                 }
             }
@@ -171,10 +162,6 @@ fun CameraScreen(
 
     LaunchedEffect(Unit) {
         shutterEvents.collect { triggerShutter() }
-    }
-
-    LaunchedEffect(lastCapture) {
-        if (showPreviewModal && lastCapture != null) previewItem = lastCapture
     }
 
     Box(
@@ -315,55 +302,6 @@ fun CameraScreen(
                 GlassIconButton(Icons.Rounded.Tune, "Quick settings") {
                     tick(); quickPanelVisible = !quickPanelVisible
                 }
-            }
-        }
-
-        // Keep the orientation choice on the live camera screen. Photo and
-        // video retain independent selections; recording locks the choice.
-        val activeOrientation = if (captureMode == CaptureMode.PHOTO)
-            photoOrientation else videoOrientation
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 66.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color.Black.copy(alpha = 0.72f))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                if (captureMode == CaptureMode.PHOTO) "FOTO" else "VÍDEO",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
-            RecordingOrientation.entries.forEach { option ->
-                val selected = option == activeOrientation
-                val label = when (option) {
-                    RecordingOrientation.PORTRAIT -> "Retrato"
-                    RecordingOrientation.LANDSCAPE -> "Paisagem"
-                    RecordingOrientation.AUTO -> "Auto"
-                }
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) Color.Black else Color.White.copy(alpha =
-                        if (isRecording) 0.45f else 0.9f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                        .clickable(enabled = !isRecording) {
-                            tick()
-                            if (captureMode == CaptureMode.PHOTO) settings.photoOrientation.value = option
-                            else settings.recordingOrientation.value = option
-                            engine.updateOrientation()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                )
             }
         }
 
@@ -521,30 +459,7 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Session gallery thumbnail
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-                        .clickable(enabled = !isRecording) { tick(); onOpenGallery() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val thumb = mediaItems.firstOrNull()?.thumbnail
-                    if (thumb != null) {
-                        Image(
-                            thumb.asImageBitmap(), "Gallery",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            Icons.Rounded.PhotoLibrary, "Gallery",
-                            tint = Color.White.copy(alpha = 0.8f),
-                        )
-                    }
-                }
+                Spacer(Modifier.size(48.dp))
 
                 ShutterButton(
                     isVideo = captureMode == CaptureMode.VIDEO,
@@ -570,13 +485,6 @@ fun CameraScreen(
         )
     }
 
-    previewItem?.let { item ->
-        CapturePreviewDialog(
-            engine = engine,
-            item = item,
-            onDismiss = { previewItem = null },
-        )
-    }
 }
 
 // ── Pieces ──
@@ -884,76 +792,3 @@ private fun QuickChip(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** Post-capture modal: preview + Save / Share / Discard, like CapturePreviewModal. */
-@Composable
-fun CapturePreviewDialog(
-    engine: DualCamEngine,
-    item: MediaItem,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val destination by engine.settings.saveDestination.flow.collectAsState()
-
-    val createDocument = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(
-            if (item.type == MediaType.PHOTO) "image/jpeg" else "video/mp4"
-        )
-    ) { uri ->
-        if (uri != null) {
-            val ok = when (item.type) {
-                MediaType.PHOTO -> item.bitmap?.let { engine.saver.writePhotoTo(uri, it) } == true
-                MediaType.VIDEO -> item.videoFile?.let { engine.saver.writeVideoTo(uri, it) } == true
-            }
-            if (ok) {
-                item.savedUri = uri
-                if (engine.settings.notifyOnSave.value) engine.saver.notifySaved("Saved to Files")
-            }
-            onDismiss()
-        }
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val preview = item.bitmap ?: item.thumbnail
-            if (preview != null) {
-                Image(
-                    preview.asImageBitmap(), "Capture preview",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .heightIn(max = 420.dp)
-                        .clip(RoundedCornerShape(16.dp)),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                if (item.type == MediaType.PHOTO) "Photo · ${item.pair.label}"
-                else "Video · ${item.pair.label}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextButton(onClick = { engine.discard(item); onDismiss() }) { Text("Discard") }
-                TextButton(onClick = { shareMediaItem(context, engine, item) }) { Text("Share") }
-                Button(onClick = {
-                    when (destination) {
-                        SaveDestination.PHOTOS -> {
-                            engine.autoSave(item)
-                            onDismiss()
-                        }
-
-                        SaveDestination.FILES -> createDocument.launch(suggestedFileName(item))
-                    }
-                }) {
-                    Text(if (destination == SaveDestination.PHOTOS) "Save" else "Save to…")
-                }
-            }
-        }
-    }
-}

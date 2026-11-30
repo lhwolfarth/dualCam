@@ -1,5 +1,13 @@
 # DualCam Enhanced 1.0.1
 
+## Build 6
+
+- Locks the exact current display rotation during video recording, including landscape with the top of the phone to the right. Refreshes the display rotation at the shutter press.
+- Uses automatic orientation for photos and video; removes orientation selectors from the preview and settings.
+- Saves one composed photo or MP4 directly to the phone gallery in `DCIM/dualCam`, without a confirmation dialog or separate in-app gallery. Removes raw feed recording and deletes finished video cache files after successful publication.
+- Publishes MediaStore assets only after complete writing and removes incomplete entries on failure.
+- Raises versionCode to 6; uses the preserved signing key.
+
 ## Build 5
 
 - Fixes recording failure at any duration: the EGL input to MediaRecorder now uses absolute monotonic timestamps. Android's surface encoder rejects relative timestamps that precede its recording start, then subtracts its own start time before muxing accepted frames.

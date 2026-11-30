@@ -21,6 +21,9 @@ import com.sigmadrive.dualcam.render.DelayedDualComposer
 import com.sigmadrive.dualcam.render.RenderPipeline
 import com.sigmadrive.dualcam.settings.AppSettings
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,8 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
 
     val settings = AppSettings.get(app)
     val saver = MediaSaver(app)
+    // Let a MediaStore copy finish if the activity closes just after capture.
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val controller = DualCameraController(app)
     private var pipeline: RenderPipeline? = null
 
@@ -53,8 +58,6 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
     val availablePairs: StateFlow<List<CameraPair>> = _availablePairs
     private val _isRecording = MutableStateFlow(false)
     val isRecording: StateFlow<Boolean> = _isRecording
-    private val _videoMode = MutableStateFlow(false)
-    val videoMode: StateFlow<Boolean> = _videoMode
     private val _recordingSeconds = MutableStateFlow(0)
     val recordingSeconds: StateFlow<Int> = _recordingSeconds
     private val _zoom = MutableStateFlow(1f)
@@ -78,8 +81,6 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
     private var cameraSurfaces: Pair<Surface, Surface>? = null
     private var displaySurface: Surface? = null
     private var composite: RecordingSession? = null
-    private var rawA: RecordingSession? = null
-    private var rawB: RecordingSession? = null
     private var recordTimer: Job? = null
     private var focusRequest: AudioFocusRequest? = null
     private val shutterSound = MediaActionSound()
@@ -88,25 +89,14 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
     private var currentFeedB: RenderPipeline.FeedInfo? = null
     private var displayRotation = Surface.ROTATION_0
 
-    fun setVideoMode(video: Boolean) {
-        if (_isRecording.value) return
-        _videoMode.value = video
-        updateOrientation()
-    }
-
     fun setDisplayRotation(rotation: Int) {
         displayRotation = rotation
         updateOrientation()
     }
 
-    private fun selectedOrientation(): RecordingOrientation =
-        if (_videoMode.value) settings.recordingOrientation.value else settings.photoOrientation.value
-
-    private fun landscape(): Boolean = when (selectedOrientation()) {
-        RecordingOrientation.PORTRAIT -> false
-        RecordingOrientation.LANDSCAPE -> true
-        RecordingOrientation.AUTO -> getApplication<Application>().resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    }
+    private fun landscape(): Boolean =
+        getApplication<Application>().resources.configuration.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE
 
     private fun canvasDimensions(): Pair<Int, Int> {
         val q = settings.videoQuality.value
@@ -315,21 +305,7 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
             if (settings.soundOnCapture.value) shutterSound.play(MediaActionSound.SHUTTER_CLICK)
             p.requestPhoto { bitmap ->
                 if (useTorch && !_isRecording.value) controller.setTorch(false)
-                val item = MediaItem(
-                    type = MediaType.PHOTO,
-                    pair = settings.cameraPair.value,
-                    bitmap = bitmap,
-                    thumbnail = Bitmap.createScaledBitmap(
-                        bitmap, 200, 200 * bitmap.height / bitmap.width, true
-                    ),
-                )
-                mediaItems.value = listOf(item) + mediaItems.value
-                lastCapture.value = item
-                if (!settings.showCapturePreview.value &&
-                    settings.saveDestination.value == SaveDestination.PHOTOS
-                ) {
-                    autoSave(item)
-                }
+                savePhoto(bitmap)
             }
         }
     }
@@ -358,21 +334,7 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
         if (useTorch && !_isRecording.value) controller.setTorch(false)
 
         val composite = DelayedDualComposer.compose(bgBitmap, pipBitmap, p.style)
-        val item = MediaItem(
-            type = MediaType.PHOTO,
-            pair = settings.cameraPair.value,
-            bitmap = composite,
-            thumbnail = Bitmap.createScaledBitmap(
-                composite, 200, 200 * composite.height / composite.width, true
-            ),
-        )
-        mediaItems.value = listOf(item) + mediaItems.value
-        lastCapture.value = item
-        if (!settings.showCapturePreview.value &&
-            settings.saveDestination.value == SaveDestination.PHOTOS
-        ) {
-            autoSave(item)
-        }
+        savePhoto(composite)
     }
 
     private suspend fun captureFeedBitmap(p: RenderPipeline, isA: Boolean): Bitmap =
@@ -395,29 +357,13 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
             )
             composite = session
 
-            if (settings.autoSaveRawFeeds.value) {
-                // Raw feeds at the composite canvas size, one per camera
-                val a = RecordingSession(
-                    ctx, saver.tempFile("dualCam_main", "mp4"),
-                    recordWidth.even(), recordHeight.even(), codec, withAudio = false,
-                )
-                val b = RecordingSession(
-                    ctx, saver.tempFile("dualCam_pip", "mp4"),
-                    recordWidth.even(), recordHeight.even(), codec, withAudio = false,
-                )
-                rawA = a; rawB = b
-                a.start(); b.start()
-            }
             session.start()
             pipeline?.attachEncoder(session.surface, session.width, session.height)
-            if (rawA != null && rawB != null) {
-                pipeline?.attachRawEncoders(rawA!!.surface, rawA!!.width, rawA!!.height,
-                    rawB!!.surface, rawB!!.width, rawB!!.height)
-            }
+
         } catch (e: Exception) {
             pipeline?.detachEncoders()
-            composite?.abort(); rawA?.abort(); rawB?.abort()
-            composite = null; rawA = null; rawB = null
+            composite?.abort()
+            composite = null
             _status.value = Status.Error("Recording failed to start: ${e.message}")
             return
         }
@@ -456,16 +402,12 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
         }
 
         val session = composite
-        val rA = rawA
-        val rB = rawB
-        composite = null; rawA = null; rawB = null
+        composite = null
         val submittedFrames = pipeline?.pauseEncoders() ?: 0
         // Keep EGL input surfaces connected until MediaRecorder has written EOS
         // and finalized its muxer. The synchronous stop also avoids a race
         // with stopSession() tearing the render pipeline down.
         val result = session?.stop()
-        val rawOkA = rA?.stop()?.success == true
-        val rawOkB = rB?.stop()?.success == true
         pipeline?.detachEncoders()
         if (result?.success != true || session == null) {
             _status.value = Status.Error(
@@ -475,55 +417,30 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        viewModelScope.launch {
-            val rawFiles = buildList {
-                if (rawOkA && rA != null) add(rA.outputFile)
-                if (rawOkB && rB != null) add(rB.outputFile)
-            }
-            val item = MediaItem(
-                type = MediaType.VIDEO,
-                pair = settings.cameraPair.value,
-                videoFile = session.outputFile,
-                rawVideoFiles = rawFiles,
-                thumbnail = videoThumbnail(session.outputFile.absolutePath),
-            )
-            mediaItems.value = listOf(item) + mediaItems.value
-            lastCapture.value = item
-            if (!settings.showCapturePreview.value &&
-                settings.saveDestination.value == SaveDestination.PHOTOS
-            ) {
-                autoSave(item)
+        saveScope.launch {
+            val uri = saver.saveVideoToGallery(session.outputFile)
+            if (uri != null) {
+                session.outputFile.delete()
+                if (settings.notifyOnSave.value) saver.notifySaved("Video saved to DCIM/dualCam")
+            } else {
+                android.util.Log.e("DualCamEngine", "Video could not be saved; cache file retained: ${session.outputFile}")
+                _status.value = Status.Error("Video could not be saved to the gallery")
             }
         }
     }
 
     // MARK: Saving
 
-    /** Saves to the gallery (Photos destination). The SAF flow lives in the UI. */
-    fun autoSave(item: MediaItem) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val uri = when (item.type) {
-                MediaType.PHOTO -> item.bitmap?.let { saver.savePhotoToGallery(it) }
-                MediaType.VIDEO -> item.videoFile?.let { saver.saveVideoToGallery(it) }
-            }
-            item.rawVideoFiles.forEach { saver.saveVideoToGallery(it) }
+    private fun savePhoto(bitmap: Bitmap) {
+        saveScope.launch {
+            val uri = saver.savePhotoToGallery(bitmap)
+            bitmap.recycle()
             if (uri != null) {
-                item.savedUri = uri
-                if (settings.notifyOnSave.value) {
-                    saver.notifySaved(
-                        if (item.type == MediaType.PHOTO) "Photo saved to gallery"
-                        else "Video saved to gallery"
-                    )
-                }
+                if (settings.notifyOnSave.value) saver.notifySaved("Photo saved to DCIM/dualCam")
+            } else {
+                _status.value = Status.Error("Photo could not be saved to the gallery")
             }
         }
-    }
-
-    fun discard(item: MediaItem) {
-        item.videoFile?.delete()
-        item.rawVideoFiles.forEach { it.delete() }
-        mediaItems.value = mediaItems.value.filterNot { it.id == item.id }
-        if (lastCapture.value?.id == item.id) lastCapture.value = null
     }
 
     // MARK: Helpers

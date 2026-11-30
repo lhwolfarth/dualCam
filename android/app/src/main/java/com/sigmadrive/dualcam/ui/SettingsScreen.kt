@@ -116,8 +116,6 @@ private fun CameraSection(settings: AppSettings, engine: DualCamEngine) {
     val frameStyle by settings.pipFrameStyle.flow.collectAsState()
     val frameColor by settings.pipFrameColor.flow.collectAsState()
     val quality by settings.videoQuality.flow.collectAsState()
-    val photoOrientation by settings.photoOrientation.flow.collectAsState()
-    val videoOrientation by settings.recordingOrientation.flow.collectAsState()
     val split by settings.spotlightSplit.flow.collectAsState()
     val gap by settings.spotlightGap.flow.collectAsState()
 
@@ -179,16 +177,6 @@ private fun CameraSection(settings: AppSettings, engine: DualCamEngine) {
             settings.videoQuality.value = it
             engine.reconfigureQuality()
         }
-        SubLabel("Photo Orientation")
-        SegmentedEnum(RecordingOrientation.entries, photoOrientation, { it.label }) {
-            settings.photoOrientation.value = it
-            engine.updateOrientation()
-        }
-        SubLabel("Video Orientation")
-        SegmentedEnum(RecordingOrientation.entries, videoOrientation, { it.label }) {
-            settings.recordingOrientation.value = it
-            engine.updateOrientation()
-        }
         if (quality == VideoQuality.HIGH) {
             Text(
                 "High quality requires significantly more processing power and " +
@@ -203,42 +191,14 @@ private fun CameraSection(settings: AppSettings, engine: DualCamEngine) {
 
 @Composable
 private fun CaptureSection(settings: AppSettings) {
-    val destination by settings.saveDestination.flow.collectAsState()
     val codec by settings.recordingCodec.flow.collectAsState()
 
     SettingsSection("Capture") {
-        ToggleRow("Show Capture Preview", settings.showCapturePreview, "Review each capture before saving")
         ToggleRow("Sound on Capture", settings.soundOnCapture)
-        ToggleRow("Auto-Save Raw Feeds", settings.autoSaveRawFeeds, "Also save each camera's own video")
         ToggleRow(
             "Delayed Dual Capture", settings.delayedDualCapture,
             "Capture the main camera now, then the other after a countdown"
         )
-
-        SubLabel("Save Destination")
-        SaveDestination.entries.forEach { dest ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { settings.saveDestination.value = dest }
-                    .padding(vertical = 6.dp),
-            ) {
-                RadioButton(
-                    selected = destination == dest,
-                    onClick = { settings.saveDestination.value = dest },
-                )
-                Column {
-                    Text(dest.label, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        dest.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
 
         SubLabel("Recording Codec")
         RecordingCodec.entries.forEach { c ->

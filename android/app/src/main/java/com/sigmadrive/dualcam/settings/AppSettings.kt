@@ -78,10 +78,7 @@ class AppSettings(context: Context) {
     val pipWidth = float("pipWidth", 0.32f)
 
     // After capture
-    val showCapturePreview = bool("showCapturePreview", true)
     val soundOnCapture = bool("soundOnCapture", false)
-    val autoSaveRawFeeds = bool("autoSaveRawFeeds", false)
-    val saveDestination = enum("saveDestination", SaveDestination.PHOTOS)
 
     // General QoL
     val screenAlwaysOn = bool("screenAlwaysOn", true)
@@ -114,8 +111,6 @@ class AppSettings(context: Context) {
     val hasSeenWelcome = bool("hasSeenWelcome", false)
 
     val recordingCodec = enum("recordingCodec", RecordingCodec.H264)
-    val recordingOrientation = enum("recordingOrientation", RecordingOrientation.PORTRAIT)
-    val photoOrientation = enum("photoOrientation", RecordingOrientation.PORTRAIT)
 
     fun pipTransform() = PipTransform(pipCenterX.value, pipCenterY.value, pipWidth.value)
 

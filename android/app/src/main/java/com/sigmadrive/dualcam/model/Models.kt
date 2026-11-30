@@ -49,10 +49,6 @@ enum class VideoQuality(val label: String, val width: Int, val height: Int) {
     LOW("Low (720p)", 720, 1280),
 }
 
-enum class RecordingOrientation(val label: String) {
-    PORTRAIT("Portrait"), LANDSCAPE("Landscape"), AUTO("Auto")
-}
-
 enum class SpotlightSplit(val label: String, val mainFraction: Float) {
     HALF("50/50", 0.50f),
     SLIGHT("60/40", 0.60f),

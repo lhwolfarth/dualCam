@@ -35,17 +35,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.sigmadrive.dualcam.camera.DualCamEngine
-import com.sigmadrive.dualcam.model.RecordingOrientation
 import com.sigmadrive.dualcam.ui.CameraScreen
-import com.sigmadrive.dualcam.ui.GalleryScreen
 import com.sigmadrive.dualcam.ui.SettingsScreen
 import com.sigmadrive.dualcam.ui.WelcomeScreen
 import com.sigmadrive.dualcam.ui.theme.DualCamTheme
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-enum class Screen { CAMERA, SETTINGS, GALLERY }
+enum class Screen { CAMERA, SETTINGS }
 
 class MainActivity : ComponentActivity() {
 
@@ -65,31 +62,20 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
-            combine(
-                engine.settings.photoOrientation.flow,
-                engine.settings.recordingOrientation.flow,
-                engine.videoMode,
-                engine.isRecording,
-            ) { photo, video, videoMode, recording ->
-                (if (videoMode) video else photo) to recording
-            }.collect { (mode, recording) ->
-                val orientation = when (mode) {
-                    RecordingOrientation.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    RecordingOrientation.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                    RecordingOrientation.AUTO -> if (recording) {
-                        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                        else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    } else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                }
-                requestedOrientation = orientation
+            engine.isRecording.collect { recording ->
+                // LOCKED preserves ROTATION_90 versus ROTATION_270. Forcing
+                // LANDSCAPE would flip the preview on the opposite side.
+                requestedOrientation = if (recording) ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 if (!recording) engine.updateOrientation()
             }
         }
 
         setContent {
             DualCamTheme {
-                AppRoot(engine, shutterEvents)
+                AppRoot(engine, shutterEvents) {
+                    engine.setDisplayRotation(display?.rotation ?: AndroidSurface.ROTATION_0)
+                }
             }
         }
     }
@@ -111,7 +97,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppRoot(engine: DualCamEngine, shutterEvents: MutableSharedFlow<Unit>) {
+private fun AppRoot(
+    engine: DualCamEngine,
+    shutterEvents: MutableSharedFlow<Unit>,
+    onRefreshOrientation: () -> Unit,
+) {
     val context = LocalContext.current
     val settings = engine.settings
     val hasSeenWelcome by settings.hasSeenWelcome.flow.collectAsState()
@@ -178,7 +168,7 @@ private fun AppRoot(engine: DualCamEngine, shutterEvents: MutableSharedFlow<Unit
                     engine = engine,
                     shutterEvents = shutterEvents,
                     onOpenSettings = { screen = Screen.SETTINGS },
-                    onOpenGallery = { screen = Screen.GALLERY },
+                    onRefreshOrientation = onRefreshOrientation,
                 )
 
                 Screen.SETTINGS -> {
@@ -186,10 +176,6 @@ private fun AppRoot(engine: DualCamEngine, shutterEvents: MutableSharedFlow<Unit
                     SettingsScreen(engine = engine, onBack = { screen = Screen.CAMERA })
                 }
 
-                Screen.GALLERY -> {
-                    BackHandler { screen = Screen.CAMERA }
-                    GalleryScreen(engine = engine, onBack = { screen = Screen.CAMERA })
-                }
             }
         }
     }

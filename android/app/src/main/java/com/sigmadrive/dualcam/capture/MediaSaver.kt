@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.StatFs
 import android.provider.MediaStore
@@ -67,11 +66,19 @@ class MediaSaver(private val context: Context) {
         }
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        return uri
+        return try {
+            val saved = resolver.openOutputStream(uri)?.use {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)
+            } == true
+            if (!saved) error("Could not write photo")
+            val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            if (resolver.update(uri, ready, null, null) != 1) error("Could not publish photo")
+            uri
+        } catch (e: Exception) {
+            android.util.Log.e("MediaSaver", "Photo save failed", e)
+            resolver.delete(uri, null, null)
+            null
+        }
     }
 
     /** Saves a finished video temp file into the gallery (Movies/dualCam). */
@@ -84,12 +91,20 @@ class MediaSaver(private val context: Context) {
         }
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-        values.clear()
-        values.put(MediaStore.Video.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
-        return uri
+        return try {
+            val saved = resolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { it.copyTo(out) }
+                true
+            } == true
+            if (!saved) error("Could not write video")
+            val ready = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+            if (resolver.update(uri, ready, null, null) != 1) error("Could not publish video")
+            uri
+        } catch (e: Exception) {
+            android.util.Log.e("MediaSaver", "Video save failed", e)
+            resolver.delete(uri, null, null)
+            null
+        }
     }
 
     /** Writes a photo into a user-picked SAF document Uri ("Files" destination). */
