@@ -1,5 +1,13 @@
 # DualCam Enhanced 1.0.1
 
+## Build 7
+
+- Shows the latest published capture next to the shutter, including a play marker for videos. Reloads from MediaStore after restart and after each save or deletion.
+- Opens an in-app viewer with horizontal navigation, playback, Android sharing and editing intents, and deletion. The camera session pauses while the viewer is open.
+- Keeps the build 6 automatic single-file saving in `DCIM/dualCam`, visible to Samsung Gallery.
+- Replaces launcher and adaptive icon resources with the supplied artwork adapted from the received JPEG; raises versionCode to 7.
+- Android build and unit tests passed. Device-specific Samsung Gallery and editor behavior still requires testing on a Galaxy S20 FE.
+
 ## Build 6
 
 - Locks the exact current display rotation during video recording, including landscape with the top of the phone to the right. Refreshes the display rotation at the shutter press.

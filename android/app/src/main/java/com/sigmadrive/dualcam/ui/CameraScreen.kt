@@ -74,6 +74,29 @@ fun CameraScreen(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val library = remember { CaptureLibrary(context) }
+    val lastSaved by engine.lastSavedMedia.collectAsState()
+    var mediaItems by remember { mutableStateOf<List<CaptureMedia>>(emptyList()) }
+    var selectedMedia by remember { mutableStateOf<CaptureMedia?>(null) }
+    LaunchedEffect(lastSaved) { mediaItems = library.list() }
+    if (selectedMedia != null) {
+        CaptureViewer(
+            items = mediaItems,
+            initial = selectedMedia!!,
+            library = library,
+            onClose = { selectedMedia = null; engine.startSession() },
+            onDeleted = { item ->
+                scope.launch {
+                    if (library.delete(item)) {
+                        mediaItems = library.list()
+                        selectedMedia = mediaItems.firstOrNull()
+                        if (selectedMedia == null) engine.startSession()
+                    } else snackbar.showSnackbar("Could not delete capture")
+                }
+            },
+        )
+        return
+    }
 
     val status by engine.status.collectAsState()
     val isRecording by engine.isRecording.collectAsState()
@@ -459,7 +482,12 @@ fun CameraScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Spacer(Modifier.size(48.dp))
+                LibraryThumbnail(mediaItems.firstOrNull(), library) {
+                    if (!isRecording) {
+                        selectedMedia = mediaItems.firstOrNull()
+                        engine.stopSession()
+                    }
+                }
 
                 ShutterButton(
                     isVideo = captureMode == CaptureMode.VIDEO,

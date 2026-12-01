@@ -56,7 +56,7 @@ class MediaSaver(private val context: Context) {
 
     fun freeBytes(): Long = StatFs(context.cacheDir.absolutePath).availableBytes
 
-    /** Saves a photo bitmap into the gallery (Pictures/dualCam). */
+    /** Saves a photo bitmap into the gallery (DCIM/dualCam). */
     fun savePhotoToGallery(bitmap: Bitmap): Uri? {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, timestampName("dualCam", "jpg"))
@@ -81,7 +81,7 @@ class MediaSaver(private val context: Context) {
         }
     }
 
-    /** Saves a finished video temp file into the gallery (Movies/dualCam). */
+    /** Saves a finished video temp file into the gallery (DCIM/dualCam). */
     fun saveVideoToGallery(file: File): Uri? {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, file.name)

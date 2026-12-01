@@ -10,6 +10,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaActionSound
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -47,6 +48,8 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
 
     val settings = AppSettings.get(app)
     val saver = MediaSaver(app)
+    private val _lastSavedMedia = MutableStateFlow<Uri?>(null)
+    val lastSavedMedia: StateFlow<Uri?> = _lastSavedMedia
     // Let a MediaStore copy finish if the activity closes just after capture.
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val controller = DualCameraController(app)
@@ -420,6 +423,7 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
         saveScope.launch {
             val uri = saver.saveVideoToGallery(session.outputFile)
             if (uri != null) {
+                _lastSavedMedia.value = uri
                 session.outputFile.delete()
                 if (settings.notifyOnSave.value) saver.notifySaved("Video saved to DCIM/dualCam")
             } else {
@@ -436,6 +440,7 @@ class DualCamEngine(app: Application) : AndroidViewModel(app) {
             val uri = saver.savePhotoToGallery(bitmap)
             bitmap.recycle()
             if (uri != null) {
+                _lastSavedMedia.value = uri
                 if (settings.notifyOnSave.value) saver.notifySaved("Photo saved to DCIM/dualCam")
             } else {
                 _status.value = Status.Error("Photo could not be saved to the gallery")
